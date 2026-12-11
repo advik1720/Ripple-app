@@ -2,7 +2,6 @@ package com.advik.ripple
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.hardware.Camera
@@ -159,7 +158,7 @@ class MainActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
     }
 
     private fun analyzeMotionForEyes() {
-        val sample: Bitmap? = try {
+        val sample = try {
             cameraPreview.getBitmap(32, 24)
         } catch (_: Exception) {
             null

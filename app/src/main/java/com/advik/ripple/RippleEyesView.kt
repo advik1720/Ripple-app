@@ -14,6 +14,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.random.Random
 
 class RippleEyesView @JvmOverloads constructor(
     context: Context,
@@ -21,19 +22,17 @@ class RippleEyesView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    enum class Mood {
-        IDLE,
-        LISTENING,
-        THINKING,
-        HAPPY,
-        CURIOUS,
-        EXCITED,
-        SLEEPY,
+    enum class Mode {
+        EYES,
         CLOCK
     }
 
-    private var currentMood: Mood = Mood.IDLE
-    private var isSpeaking: Boolean = false
+    private var currentMode: Mode = Mode.EYES
+    private var targetLookX: Float = 0f
+    private var targetLookY: Float = 0f
+    private var currentLookX: Float = 0f
+    private var currentLookY: Float = 0f
+
     private var animPhase: Float = 0f
     private var blinkProgress: Float = 0f
     private var isBlinking: Boolean = false
@@ -48,13 +47,6 @@ class RippleEyesView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
 
-    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF")
-        style = Paint.Style.STROKE
-        strokeWidth = 6f
-        strokeCap = Paint.Cap.ROUND
-    }
-
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#00E5FF")
         textAlign = Paint.Align.CENTER
@@ -62,38 +54,55 @@ class RippleEyesView @JvmOverloads constructor(
     }
 
     private val handler = Handler(Looper.getMainLooper())
+
     private val frameRunnable = object : Runnable {
         override fun run() {
-            animPhase += 0.08f
+            animPhase += 0.06f
+            currentLookX += (targetLookX - currentLookX) * 0.18f
+            currentLookY += (targetLookY - currentLookY) * 0.18f
             updateBlink()
             invalidate()
             handler.postDelayed(this, 33L)
         }
     }
 
-    private val blinkTriggerRunnable = object : Runnable {
+    private val blinkRunnable = object : Runnable {
         override fun run() {
-            if (currentMood != Mood.CLOCK && currentMood != Mood.SLEEPY && !isBlinking) {
+            if (currentMode == Mode.EYES && !isBlinking) {
                 isBlinking = true
                 blinkProgress = 0f
             }
-            handler.postDelayed(this, 3400L)
+            val nextBlinkDelay = Random.nextLong(2200L, 4800L)
+            handler.postDelayed(this, nextBlinkDelay)
+        }
+    }
+
+    private val clockCycleRunnable = object : Runnable {
+        override fun run() {
+            if (currentMode == Mode.EYES) {
+                currentMode = Mode.CLOCK
+                invalidate()
+                handler.postDelayed({
+                    if (currentMode == Mode.CLOCK) {
+                        currentMode = Mode.EYES
+                        invalidate()
+                    }
+                }, 4500L)
+            }
+            val nextClockDelay = Random.nextLong(18000L, 35000L)
+            handler.postDelayed(this, nextClockDelay)
         }
     }
 
     init {
         handler.post(frameRunnable)
-        handler.postDelayed(blinkTriggerRunnable, 2500L)
+        handler.postDelayed(blinkRunnable, 2400L)
+        handler.postDelayed(clockCycleRunnable, 15000L)
     }
 
-    fun setMood(mood: Mood) {
-        currentMood = mood
-        invalidate()
-    }
-
-    fun setSpeaking(speaking: Boolean) {
-        isSpeaking = speaking
-        invalidate()
+    fun setLookTarget(normX: Float, normY: Float) {
+        targetLookX = normX.coerceIn(-1f, 1f)
+        targetLookY = normY.coerceIn(-1f, 1f)
     }
 
     private fun updateBlink() {
@@ -115,40 +124,15 @@ class RippleEyesView @JvmOverloads constructor(
         val cx = w / 2f
         val cy = h / 2f
 
-        if (currentMood == Mood.CLOCK) {
-            drawClockMode(canvas, cx, cy, w, h)
+        if (currentMode == Mode.CLOCK) {
+            drawClock(canvas, cx, cy, w, h)
             return
         }
 
-        val baseSize = min(w, h) * 0.24f
-        var eyeW = baseSize
-        var eyeH = baseSize * 1.15f
-        val eyeSpacing = baseSize * 1.15f
-
-        when (currentMood) {
-            Mood.LISTENING -> {
-                val pulse = 1f + 0.06f * sin(animPhase * 2f)
-                eyeW = baseSize * 1.16f * pulse
-                eyeH = baseSize * 1.32f * pulse
-            }
-            Mood.EXCITED -> {
-                val bounce = 1f + 0.08f * sin(animPhase * 3f)
-                eyeW = baseSize * 1.12f * bounce
-                eyeH = baseSize * 1.24f * bounce
-            }
-            Mood.SLEEPY -> {
-                eyeH = baseSize * 0.28f
-            }
-            Mood.CURIOUS -> {
-                eyeH = baseSize * 1.22f
-            }
-            else -> Unit
-        }
-
-        if (isSpeaking) {
-            val talkScale = 1f + 0.09f * sin(animPhase * 4f)
-            eyeH *= talkScale
-        }
+        val baseSize = min(w, h) * 0.25f
+        val eyeW = baseSize
+        val eyeH = baseSize * 1.18f
+        val spacing = baseSize * 1.18f
 
         val blinkFactor = if (isBlinking) {
             val curve = sin(blinkProgress * Math.PI).toFloat()
@@ -158,11 +142,16 @@ class RippleEyesView @JvmOverloads constructor(
         }
 
         val effectiveH = eyeH * blinkFactor
-        val cornerRadius = min(eyeW, effectiveH) * 0.34f
+        val radius = min(eyeW, effectiveH) * 0.36f
 
-        val leftCenterX = cx - eyeSpacing
-        val rightCenterX = cx + eyeSpacing
-        val centerY = cy + (if (currentMood == Mood.EXCITED) sin(animPhase * 3f) * 10f else 0f)
+        val maxShiftX = baseSize * 0.32f
+        val maxShiftY = baseSize * 0.22f
+        val shiftX = currentLookX * maxShiftX
+        val shiftY = currentLookY * maxShiftY + sin(animPhase) * 3f
+
+        val leftCenterX = cx - spacing + shiftX
+        val rightCenterX = cx + spacing + shiftX
+        val centerY = cy + shiftY
 
         val leftRect = RectF(
             leftCenterX - eyeW / 2f,
@@ -177,61 +166,26 @@ class RippleEyesView @JvmOverloads constructor(
             centerY + effectiveH / 2f
         )
 
-        canvas.drawRoundRect(leftRect, cornerRadius, cornerRadius, eyePaint)
-        canvas.drawRoundRect(rightRect, cornerRadius, cornerRadius, eyePaint)
-
-        if (currentMood == Mood.LISTENING) {
-            drawListeningWaves(canvas, leftCenterX, rightCenterX, centerY, eyeW)
-        }
-
-        if (currentMood == Mood.CURIOUS) {
-            textPaint.textSize = baseSize * 0.55f
-            canvas.drawText("?", rightCenterX + eyeW * 0.72f, centerY - effectiveH * 0.45f, textPaint)
-        }
+        canvas.drawRoundRect(leftRect, radius, radius, eyePaint)
+        canvas.drawRoundRect(rightRect, radius, radius, eyePaint)
     }
 
-    private fun drawListeningWaves(
-        canvas: Canvas,
-        leftX: Float,
-        rightX: Float,
-        cy: Float,
-        eyeW: Float
-    ) {
-        for (i in 1..2) {
-            val offset = i * 22f + (sin(animPhase * 2.5f) * 5f)
-            val arcH = eyeW * 0.45f
-            val leftArc = RectF(
-                leftX - eyeW * 0.75f - offset,
-                cy - arcH,
-                leftX - eyeW * 0.45f - offset,
-                cy + arcH
-            )
-            val rightArc = RectF(
-                rightX + eyeW * 0.45f + offset,
-                cy - arcH,
-                rightX + eyeW * 0.75f + offset,
-                cy + arcH
-            )
-            canvas.drawArc(leftArc, 130f, 100f, false, wavePaint)
-            canvas.drawArc(rightArc, -50f, 100f, false, wavePaint)
-        }
-    }
-
-    private fun drawClockMode(canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float) {
+    private fun drawClock(canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float) {
         val now = Date()
-        val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now)
-        val dateStr = SimpleDateFormat("EEE, dd MMM", Locale.getDefault()).format(now)
+        val timeText = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now)
+        val dateText = SimpleDateFormat("EEE, dd MMM", Locale.getDefault()).format(now)
 
         textPaint.textSize = min(w, h) * 0.22f
-        canvas.drawText(timeStr, cx, cy, textPaint)
+        canvas.drawText(timeText, cx, cy, textPaint)
 
         textPaint.textSize = min(w, h) * 0.06f
-        canvas.drawText(dateStr, cx, cy + min(w, h) * 0.11f, textPaint)
+        canvas.drawText(dateText, cx, cy + min(w, h) * 0.11f, textPaint)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         handler.removeCallbacks(frameRunnable)
-        handler.removeCallbacks(blinkTriggerRunnable)
+        handler.removeCallbacks(blinkRunnable)
+        handler.removeCallbacks(clockCycleRunnable)
     }
 }
